@@ -512,7 +512,16 @@ const assets={
 };
 
 let items=[],cats=[],S={...DEF},selected="",current=null,draft=[],removed=[];
-let me=null,users=[],isMaster=false,userCap={canEdit:async()=>true},setupMode=false;
+let me=null,users=[],isMaster=true,userCap={canEdit:async()=>true},setupMode=false;
+
+function syncAdminButtons(){
+  const canCfg=!!isMaster;
+  $("cfgBtn").hidden=!canCfg;
+  $("addBtn").hidden=false;
+  $("newCatBtn").hidden=!canCfg;
+  $("who").textContent=me?(me.name||me.user||""):"";
+  $("outBtn").hidden=!me;
+}
 
 function applySettings(){
   const r=document.documentElement.style;
@@ -535,7 +544,7 @@ function renderCats(){
   const sel=$("uCat");sel.textContent="";catList().forEach(c=>{const o=document.createElement("option");o.value=c.name;o.textContent=c.name;sel.appendChild(o)});
 }
 function render(){
-  route();renderCats();
+  route();renderCats();syncAdminButtons();
   const q=$("search").value.toLocaleLowerCase("pt-BR"),list=$("list");list.textContent="";let shown=0;
   items.forEach(t=>{
     if(!((!selected||t.category===selected)&&match(t,q)))return;
@@ -611,6 +620,26 @@ $("vDel").addEventListener("click",async()=>{
   $("vDel").disabled=false;
 });
 
+$("newCatBtn").addEventListener("click",()=>{
+  $("ncSt").textContent="";$("ncSt").className="status";
+  $("ncIcon").value="📁";$("ncName").value="";$("ncDesc").value="";
+  $("ncDlg").showModal();
+});
+$("ncCancel").addEventListener("click",()=>$("ncDlg").close());
+$("ncSave").addEventListener("click",async()=>{
+  const name=$("ncName").value.trim();
+  const icon=$("ncIcon").value.trim()||"📁";
+  const desc=$("ncDesc").value.trim();
+  if(!name){$("ncSt").textContent="Informe o nome da categoria.";$("ncSt").className="status err";return;}
+  $("ncSave").disabled=true;
+  try{
+    const base=catList();
+    await db.collection("categories").add({icon,name,desc,order:base.length});
+    $("ncDlg").close();
+  }catch(e){$("ncSt").textContent="Erro ao criar categoria.";$("ncSt").className="status err";}
+  $("ncSave").disabled=false;
+});
+
 $("addBtn").addEventListener("click",()=>{$("uStatus").textContent="";$("uStatus").className="status";$("uTitle").value="";$("uDesc").value="";$("uUrl").value="";if(selected)$("uCat").value=selected;$("uploadDlg").showModal()});
 $("uCancel").addEventListener("click",()=>$("uploadDlg").close());
 $("uSend").addEventListener("click",async()=>{
@@ -618,7 +647,7 @@ $("uSend").addEventListener("click",async()=>{
   const title=$("uTitle").value.trim(),rawUrl=$("uUrl").value.trim();
   const err=m=>{st.textContent=m;st.className="status err"};
   if(!title)return err("Informe o título.");
-  if(!rawUrl)return err("Cole o link do vídeo (YouTube ou Google Drive).");
+  if(!rawUrl)return err("Cole o link do vídeo (YouTube, Google Drive ou .mp4).");
   $("uSend").disabled=true;st.textContent="Salvando tutorial… aguarde.";
   try{
     const a=await assets.upload(rawUrl);
@@ -690,6 +719,143 @@ async function hashPw(pw,salt){const k=await crypto.subtle.importKey("raw",enc.e
 const uid=u=>u.trim().toLowerCase().replace(/[^a-z0-9._-]/g,"");
 async function canWrite(){try{if(userCap&&userCap.canEdit)return !!(await userCap.canEdit())}catch(e){}return true}
 
+function setTab(idx){
+  const tabs=[$("tabA"),$("tabB"),$("tabC"),$("tabD")];
+  const panes=[$("paneA"),$("paneB"),$("paneC"),$("paneD")];
+  tabs.forEach((t,i)=>{t.classList.toggle("on",i===idx);panes[i].hidden=i!==idx;});
+}
+$("tabA").addEventListener("click",()=>setTab(0));
+$("tabB").addEventListener("click",()=>setTab(1));
+$("tabC").addEventListener("click",()=>setTab(2));
+$("tabD").addEventListener("click",()=>setTab(3));
+
+$("sSize").addEventListener("input",()=>{$("sSizeV").textContent=$("sSize").value});
+$("sRadius").addEventListener("input",()=>{$("sRadiusV").textContent=$("sRadius").value});
+
+function renderCatDraft(){
+  const box=$("catEdit");box.textContent="";
+  draft.forEach((c,idx)=>{
+    const row=document.createElement("div");row.className="catrow";
+    const ic=document.createElement("input");ic.type="text";ic.value=c.icon||"📁";ic.maxLength=4;ic.oninput=e=>draft[idx].icon=e.target.value;
+    const nm=document.createElement("input");nm.type="text";nm.value=c.name||"";nm.placeholder="Nome";nm.oninput=e=>draft[idx].name=e.target.value;
+    const ds=document.createElement("input");ds.type="text";ds.value=c.desc||"";ds.placeholder="Descrição";ds.className="cd";ds.oninput=e=>draft[idx].desc=e.target.value;
+    const del=document.createElement("button");del.type="button";del.className="btn ghost small";del.textContent="✕";
+    del.onclick=()=>{
+      if(c.id&&!c.isDefault)removed.push(c.id);
+      draft.splice(idx,1);
+      renderCatDraft();
+    };
+    row.append(ic,nm,ds,del);box.appendChild(row);
+  });
+}
+
+$("catAdd").addEventListener("click",()=>{
+  draft.push({icon:"📁",name:"",desc:"",order:draft.length});
+  renderCatDraft();
+});
+
+async function loadUsersList(){
+  const box=$("userList");box.textContent="Carregando…";
+  try{
+    const snap=await getDocs(fsCol(firestore,"users"));
+    users=snap.docs.map(d=>({id:d.id,...d.data()}));
+    box.textContent="";
+    if(!users.length){box.textContent="Nenhum usuário cadastrado.";return;}
+    users.forEach(u=>{
+      const r=document.createElement("div");r.className="urow";
+      const info=document.createElement("div");
+      info.innerHTML=`<strong>${u.name||u.id}</strong> <small style="color:var(--muted)">(${u.id})</small>`;
+      const btns=document.createElement("div");btns.className="rowr";
+      const rm=document.createElement("button");rm.type="button";rm.className="btn danger small";rm.textContent="Remover";
+      rm.onclick=async()=>{
+        if(!(await ask(`Remover o usuário "${u.id}"?`)))return;
+        await db.collection("users").doc(u.id).delete();
+        loadUsersList();
+      };
+      btns.appendChild(rm);r.append(info,btns);box.appendChild(r);
+    });
+  }catch(e){box.textContent="Não foi possível carregar usuários.";}
+}
+
+$("usAdd").addEventListener("click",async()=>{
+  const rawU=$("usU").value,id=uid(rawU),name=$("usN").value.trim(),pw=$("usP").value;
+  $("usSt").className="status err";
+  if(!id||id!==rawU.trim().toLowerCase()){$("usSt").textContent="Usuário inválido (use letras, números, . _ - sem espaços).";return;}
+  if(pw.length<6){$("usSt").textContent="A senha deve ter pelo menos 6 caracteres.";return;}
+  $("usAdd").disabled=true;
+  try{
+    const salt=newSalt();
+    const hash=await hashPw(pw,salt);
+    await db.collection("users").doc(id).set({name:name||id,salt,hash,createdAt:Date.now()});
+    $("usU").value="";$("usN").value="";$("usP").value="";
+    $("usSt").className="status";$("usSt").textContent="Usuário criado.";
+    loadUsersList();
+  }catch(e){$("usSt").textContent="Erro ao criar usuário.";}
+  $("usAdd").disabled=false;
+});
+
+$("cfgBtn").addEventListener("click",()=>{
+  $("cStatus").textContent="";$("cStatus").className="status";
+  $("sNavy").value=S.navy;$("sAccent").value=S.accent;$("sFont").value=S.font;$("sTheme").value=S.theme;
+  $("sSize").value=S.size;$("sSizeV").textContent=S.size;
+  $("sRadius").value=S.radius;$("sRadiusV").textContent=S.radius;
+  $("sLogo").value=S.logo;$("sName").value=S.name;$("sSub").value=S.sub;$("sH1").value=S.h1;$("sP").value=S.p;$("sFoot").value=S.footer;
+  draft=catList().map((c,i)=>({...c,order:i}));
+  removed=[];
+  renderCatDraft();
+  loadUsersList();
+  setTab(0);
+  $("cfgDlg").showModal();
+});
+$("cCancel").addEventListener("click",()=>$("cfgDlg").close());
+$("cReset").addEventListener("click",()=>{
+  S={...DEF};
+  $("sNavy").value=S.navy;$("sAccent").value=S.accent;$("sFont").value=S.font;$("sTheme").value=S.theme;
+  $("sSize").value=S.size;$("sSizeV").textContent=S.size;
+  $("sRadius").value=S.radius;$("sRadiusV").textContent=S.radius;
+  $("sLogo").value=S.logo;$("sName").value=S.name;$("sSub").value=S.sub;$("sH1").value=S.h1;$("sP").value=S.p;$("sFoot").value=S.footer;
+  draft=DEFCATS.map((c,i)=>({...c,order:i}));
+  renderCatDraft();
+});
+$("cSave").addEventListener("click",async()=>{
+  $("cSave").disabled=true;$("cStatus").className="status";$("cStatus").textContent="Salvando…";
+  try{
+    const nextS={
+      ...S,
+      navy:$("sNavy").value,accent:$("sAccent").value,font:$("sFont").value,theme:$("sTheme").value,
+      size:Number($("sSize").value),radius:Number($("sRadius").value),
+      logo:$("sLogo").value.trim()||DEF.logo,
+      name:$("sName").value.trim()||DEF.name,
+      sub:$("sSub").value.trim(),
+      h1:$("sH1").value.trim()||DEF.h1,
+      p:$("sP").value.trim(),
+      footer:$("sFoot").value.trim()
+    };
+    await db.doc("settings/main").set(nextS);
+    S=nextS;applySettings();
+
+    for(const remId of removed){
+      await db.collection("categories").doc(remId).delete();
+    }
+    for(let i=0;i<draft.length;i++){
+      const c=draft[i];
+      const name=(c.name||"").trim();
+      if(!name)continue;
+      const payload={icon:(c.icon||"📁").trim(),name,desc:(c.desc||"").trim(),order:i};
+      if(c.id&&!c.isDefault){
+        await db.collection("categories").doc(c.id).update(payload);
+      }else{
+        await db.collection("categories").add(payload);
+      }
+    }
+    $("cfgDlg").close();
+  }catch(e){
+    $("cStatus").className="status err";
+    $("cStatus").textContent="Erro ao salvar configurações: "+(e&&e.message?e.message:"verifique o Firestore.");
+  }
+  $("cSave").disabled=false;
+});
+
 function startData(){
   $("msg").textContent="Carregando tutoriais…";
   db.collection("categories").orderBy("order","asc").onSnapshot(s=>{
@@ -704,6 +870,7 @@ function startData(){
 
 async function init(){
   applySettings();
+  syncAdminButtons();
   try{
     const snap=await db.doc("settings/main").get();
     if(snap.exists){S={...DEF,...snap.data()};applySettings();}
