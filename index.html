@@ -70,7 +70,7 @@ main{padding:16px 14px 22px}
 .tutorial:hover{border-color:var(--blue)}
 .tutorial:active{transform:scale(.99)}
 .thumb-box{width:88px;height:50px;border-radius:calc(var(--r) - 2px);overflow:hidden;background:#111;display:grid;place-items:center;flex:none;position:relative}
-.thumb-box img{width:100%;height:100%;object-fit:cover;display:block}
+.thumb-box img,.thumb-box video{width:100%;height:100%;object-fit:cover;display:block;pointer-events:none}
 .thumb-play{position:absolute;inset:0;display:grid;place-items:center;background:#0006;color:#fff;font-size:12px}
 .play{width:38px;height:38px;border-radius:50%;display:grid;place-items:center;background:var(--blue);color:#fff;flex:none;font-size:13px}
 .tutorial .info{min-width:0;flex:1}
@@ -230,7 +230,7 @@ dialog::backdrop{background:#000b;backdrop-filter:blur(2px)}
 <footer id="footer"></footer>
 </div>
 
-<div class="gate" id="gate" hidden><div class="gbox">
+<div class="gate" id="gate"><div class="gbox">
   <div class="logo" id="gLogo">▣</div><h3 id="gTitle" style="margin:0 0 6px">Central de Tutoriais</h3>
   <p class="status" id="gInfo">Carregando…</p>
   <div id="gForm" hidden>
@@ -450,18 +450,32 @@ function extrairMidia(urlRaw){
 }
 
 const frameCache=new Map();
-function capturarFrameVideo(url,imgEl){
+function capturarFrameVideo(url,containerEl,altText){
   const cleanUrl=url.split("#")[0];
+  const targetUrl=`${cleanUrl}#t=0.1`;
+
   if(frameCache.has(cleanUrl)){
-    imgEl.src=frameCache.get(cleanUrl);
+    const img=document.createElement("img");
+    img.src=frameCache.get(cleanUrl);
+    img.alt=altText;
+    img.loading="lazy";
+    containerEl.prepend(img);
     return;
   }
-  const v=document.createElement("video");
-  v.crossOrigin="anonymous";
-  v.preload="auto";
-  v.muted=true;
-  v.playsInline=true;
-  v.src=`${cleanUrl}#t=0.1`;
+
+  const vidPreview=document.createElement("video");
+  vidPreview.src=targetUrl;
+  vidPreview.preload="metadata";
+  vidPreview.muted=true;
+  vidPreview.playsInline=true;
+  containerEl.prepend(vidPreview);
+
+  const probe=document.createElement("video");
+  probe.crossOrigin="anonymous";
+  probe.preload="metadata";
+  probe.muted=true;
+  probe.playsInline=true;
+  probe.src=targetUrl;
 
   let done=false;
   const finish=(dataUrl)=>{
@@ -469,59 +483,53 @@ function capturarFrameVideo(url,imgEl){
     done=true;
     if(dataUrl){
       frameCache.set(cleanUrl,dataUrl);
-      imgEl.src=dataUrl;
+      const img=document.createElement("img");
+      img.src=dataUrl;
+      img.alt=altText;
+      vidPreview.replaceWith(img);
     }
-    v.removeAttribute("src");
-    v.load();
+    probe.removeAttribute("src");
+    probe.load();
   };
 
-  v.addEventListener("loadeddata",()=>{
+  probe.addEventListener("loadeddata",()=>{
     try{
-      if(v.currentTime<0.05&&v.duration>0.2){
-        v.currentTime=0.1;
+      if(probe.currentTime<0.05&&probe.duration>0.2){
+        probe.currentTime=0.1;
       }
     }catch(e){}
   });
 
-  v.addEventListener("seeked",()=>{
+  probe.addEventListener("seeked",()=>{
     try{
-      if(!v.videoWidth||!v.videoHeight)return finish("");
+      if(!probe.videoWidth||!probe.videoHeight)return finish("");
       const c=document.createElement("canvas");
-      c.width=Math.min(v.videoWidth,320);
-      c.height=Math.round((c.width/v.videoWidth)*v.videoHeight);
+      c.width=Math.min(probe.videoWidth,320);
+      c.height=Math.round((c.width/probe.videoWidth)*probe.videoHeight);
       const ctx=c.getContext("2d");
-      ctx.drawImage(v,0,0,c.width,c.height);
+      ctx.drawImage(probe,0,0,c.width,c.height);
       finish(c.toDataURL("image/jpeg",0.75));
     }catch(e){
       finish("");
     }
   });
 
-  v.addEventListener("error",()=>finish(""));
-  setTimeout(()=>finish(""),5000);
+  probe.addEventListener("error",()=>finish(""));
+  setTimeout(()=>finish(""),4000);
 }
 
 const db=createFirestoreAdapter();
 const assets={
   async upload(urlInput){
     const m=extrairMidia(urlInput);
-    if(!m)throw new Error("Informe um link válido do YouTube, Google Drive ou vídeo direto (.mp4/.webm).");
+    if(!m)throw new Error("Informe um link válido do YouTube ou do Google Drive.");
     return {id:m.midiaId,url:m.embedUrl,provedor:m.provedor};
   },
   async delete(){return true;}
 };
 
 let items=[],cats=[],S={...DEF},selected="",current=null,draft=[],removed=[];
-let me=null,users=[],isMaster=true,userCap={canEdit:async()=>true},setupMode=false;
-
-function syncAdminButtons(){
-  const canCfg=!!isMaster;
-  $("cfgBtn").hidden=!canCfg;
-  $("addBtn").hidden=false;
-  $("newCatBtn").hidden=!canCfg;
-  $("who").textContent=me?(me.name||me.user||""):"";
-  $("outBtn").hidden=!me;
-}
+let me=null,users=[],isMaster=false,userCap={canEdit:async()=>true},setupMode=false;
 
 function applySettings(){
   const r=document.documentElement.style;
@@ -544,7 +552,7 @@ function renderCats(){
   const sel=$("uCat");sel.textContent="";catList().forEach(c=>{const o=document.createElement("option");o.value=c.name;o.textContent=c.name;sel.appendChild(o)});
 }
 function render(){
-  route();renderCats();syncAdminButtons();
+  route();renderCats();
   const q=$("search").value.toLocaleLowerCase("pt-BR"),list=$("list");list.textContent="";let shown=0;
   items.forEach(t=>{
     if(!((!selected||t.category===selected)&&match(t,q)))return;
@@ -560,14 +568,15 @@ function render(){
       img.loading="lazy";
       box.appendChild(img);
     }else if(m&&m.provedor==="direct"){
-      const img=document.createElement("img");
-      img.alt=t.title;
-      img.loading="lazy";
-      capturarFrameVideo(m.embedUrl,img);
-      box.appendChild(img);
+      capturarFrameVideo(m.embedUrl,box,t.title);
+    }else{
+      const pl=document.createElement("span");pl.textContent="▶";pl.style.fontSize="13px";
+      box.appendChild(pl);
     }
-    const ov=document.createElement("span");ov.className="thumb-play";ov.textContent="▶";
-    box.appendChild(ov);
+    if(m&&(m.thumbUrl||m.provedor==="direct")){
+      const ov=document.createElement("span");ov.className="thumb-play";ov.textContent="▶";
+      box.appendChild(ov);
+    }
 
     const info=document.createElement("div");info.className="info";
     const s=document.createElement("strong");s.textContent=t.title;const sm=document.createElement("small");sm.textContent=t.category+" • Vídeo tutorial";
@@ -620,26 +629,6 @@ $("vDel").addEventListener("click",async()=>{
   $("vDel").disabled=false;
 });
 
-$("newCatBtn").addEventListener("click",()=>{
-  $("ncSt").textContent="";$("ncSt").className="status";
-  $("ncIcon").value="📁";$("ncName").value="";$("ncDesc").value="";
-  $("ncDlg").showModal();
-});
-$("ncCancel").addEventListener("click",()=>$("ncDlg").close());
-$("ncSave").addEventListener("click",async()=>{
-  const name=$("ncName").value.trim();
-  const icon=$("ncIcon").value.trim()||"📁";
-  const desc=$("ncDesc").value.trim();
-  if(!name){$("ncSt").textContent="Informe o nome da categoria.";$("ncSt").className="status err";return;}
-  $("ncSave").disabled=true;
-  try{
-    const base=catList();
-    await db.collection("categories").add({icon,name,desc,order:base.length});
-    $("ncDlg").close();
-  }catch(e){$("ncSt").textContent="Erro ao criar categoria.";$("ncSt").className="status err";}
-  $("ncSave").disabled=false;
-});
-
 $("addBtn").addEventListener("click",()=>{$("uStatus").textContent="";$("uStatus").className="status";$("uTitle").value="";$("uDesc").value="";$("uUrl").value="";if(selected)$("uCat").value=selected;$("uploadDlg").showModal()});
 $("uCancel").addEventListener("click",()=>$("uploadDlg").close());
 $("uSend").addEventListener("click",async()=>{
@@ -647,7 +636,7 @@ $("uSend").addEventListener("click",async()=>{
   const title=$("uTitle").value.trim(),rawUrl=$("uUrl").value.trim();
   const err=m=>{st.textContent=m;st.className="status err"};
   if(!title)return err("Informe o título.");
-  if(!rawUrl)return err("Cole o link do vídeo (YouTube, Google Drive ou .mp4).");
+  if(!rawUrl)return err("Cole o link do vídeo (YouTube ou Google Drive).");
   $("uSend").disabled=true;st.textContent="Salvando tutorial… aguarde.";
   try{
     const a=await assets.upload(rawUrl);
@@ -719,143 +708,6 @@ async function hashPw(pw,salt){const k=await crypto.subtle.importKey("raw",enc.e
 const uid=u=>u.trim().toLowerCase().replace(/[^a-z0-9._-]/g,"");
 async function canWrite(){try{if(userCap&&userCap.canEdit)return !!(await userCap.canEdit())}catch(e){}return true}
 
-function setTab(idx){
-  const tabs=[$("tabA"),$("tabB"),$("tabC"),$("tabD")];
-  const panes=[$("paneA"),$("paneB"),$("paneC"),$("paneD")];
-  tabs.forEach((t,i)=>{t.classList.toggle("on",i===idx);panes[i].hidden=i!==idx;});
-}
-$("tabA").addEventListener("click",()=>setTab(0));
-$("tabB").addEventListener("click",()=>setTab(1));
-$("tabC").addEventListener("click",()=>setTab(2));
-$("tabD").addEventListener("click",()=>setTab(3));
-
-$("sSize").addEventListener("input",()=>{$("sSizeV").textContent=$("sSize").value});
-$("sRadius").addEventListener("input",()=>{$("sRadiusV").textContent=$("sRadius").value});
-
-function renderCatDraft(){
-  const box=$("catEdit");box.textContent="";
-  draft.forEach((c,idx)=>{
-    const row=document.createElement("div");row.className="catrow";
-    const ic=document.createElement("input");ic.type="text";ic.value=c.icon||"📁";ic.maxLength=4;ic.oninput=e=>draft[idx].icon=e.target.value;
-    const nm=document.createElement("input");nm.type="text";nm.value=c.name||"";nm.placeholder="Nome";nm.oninput=e=>draft[idx].name=e.target.value;
-    const ds=document.createElement("input");ds.type="text";ds.value=c.desc||"";ds.placeholder="Descrição";ds.className="cd";ds.oninput=e=>draft[idx].desc=e.target.value;
-    const del=document.createElement("button");del.type="button";del.className="btn ghost small";del.textContent="✕";
-    del.onclick=()=>{
-      if(c.id&&!c.isDefault)removed.push(c.id);
-      draft.splice(idx,1);
-      renderCatDraft();
-    };
-    row.append(ic,nm,ds,del);box.appendChild(row);
-  });
-}
-
-$("catAdd").addEventListener("click",()=>{
-  draft.push({icon:"📁",name:"",desc:"",order:draft.length});
-  renderCatDraft();
-});
-
-async function loadUsersList(){
-  const box=$("userList");box.textContent="Carregando…";
-  try{
-    const snap=await getDocs(fsCol(firestore,"users"));
-    users=snap.docs.map(d=>({id:d.id,...d.data()}));
-    box.textContent="";
-    if(!users.length){box.textContent="Nenhum usuário cadastrado.";return;}
-    users.forEach(u=>{
-      const r=document.createElement("div");r.className="urow";
-      const info=document.createElement("div");
-      info.innerHTML=`<strong>${u.name||u.id}</strong> <small style="color:var(--muted)">(${u.id})</small>`;
-      const btns=document.createElement("div");btns.className="rowr";
-      const rm=document.createElement("button");rm.type="button";rm.className="btn danger small";rm.textContent="Remover";
-      rm.onclick=async()=>{
-        if(!(await ask(`Remover o usuário "${u.id}"?`)))return;
-        await db.collection("users").doc(u.id).delete();
-        loadUsersList();
-      };
-      btns.appendChild(rm);r.append(info,btns);box.appendChild(r);
-    });
-  }catch(e){box.textContent="Não foi possível carregar usuários.";}
-}
-
-$("usAdd").addEventListener("click",async()=>{
-  const rawU=$("usU").value,id=uid(rawU),name=$("usN").value.trim(),pw=$("usP").value;
-  $("usSt").className="status err";
-  if(!id||id!==rawU.trim().toLowerCase()){$("usSt").textContent="Usuário inválido (use letras, números, . _ - sem espaços).";return;}
-  if(pw.length<6){$("usSt").textContent="A senha deve ter pelo menos 6 caracteres.";return;}
-  $("usAdd").disabled=true;
-  try{
-    const salt=newSalt();
-    const hash=await hashPw(pw,salt);
-    await db.collection("users").doc(id).set({name:name||id,salt,hash,createdAt:Date.now()});
-    $("usU").value="";$("usN").value="";$("usP").value="";
-    $("usSt").className="status";$("usSt").textContent="Usuário criado.";
-    loadUsersList();
-  }catch(e){$("usSt").textContent="Erro ao criar usuário.";}
-  $("usAdd").disabled=false;
-});
-
-$("cfgBtn").addEventListener("click",()=>{
-  $("cStatus").textContent="";$("cStatus").className="status";
-  $("sNavy").value=S.navy;$("sAccent").value=S.accent;$("sFont").value=S.font;$("sTheme").value=S.theme;
-  $("sSize").value=S.size;$("sSizeV").textContent=S.size;
-  $("sRadius").value=S.radius;$("sRadiusV").textContent=S.radius;
-  $("sLogo").value=S.logo;$("sName").value=S.name;$("sSub").value=S.sub;$("sH1").value=S.h1;$("sP").value=S.p;$("sFoot").value=S.footer;
-  draft=catList().map((c,i)=>({...c,order:i}));
-  removed=[];
-  renderCatDraft();
-  loadUsersList();
-  setTab(0);
-  $("cfgDlg").showModal();
-});
-$("cCancel").addEventListener("click",()=>$("cfgDlg").close());
-$("cReset").addEventListener("click",()=>{
-  S={...DEF};
-  $("sNavy").value=S.navy;$("sAccent").value=S.accent;$("sFont").value=S.font;$("sTheme").value=S.theme;
-  $("sSize").value=S.size;$("sSizeV").textContent=S.size;
-  $("sRadius").value=S.radius;$("sRadiusV").textContent=S.radius;
-  $("sLogo").value=S.logo;$("sName").value=S.name;$("sSub").value=S.sub;$("sH1").value=S.h1;$("sP").value=S.p;$("sFoot").value=S.footer;
-  draft=DEFCATS.map((c,i)=>({...c,order:i}));
-  renderCatDraft();
-});
-$("cSave").addEventListener("click",async()=>{
-  $("cSave").disabled=true;$("cStatus").className="status";$("cStatus").textContent="Salvando…";
-  try{
-    const nextS={
-      ...S,
-      navy:$("sNavy").value,accent:$("sAccent").value,font:$("sFont").value,theme:$("sTheme").value,
-      size:Number($("sSize").value),radius:Number($("sRadius").value),
-      logo:$("sLogo").value.trim()||DEF.logo,
-      name:$("sName").value.trim()||DEF.name,
-      sub:$("sSub").value.trim(),
-      h1:$("sH1").value.trim()||DEF.h1,
-      p:$("sP").value.trim(),
-      footer:$("sFoot").value.trim()
-    };
-    await db.doc("settings/main").set(nextS);
-    S=nextS;applySettings();
-
-    for(const remId of removed){
-      await db.collection("categories").doc(remId).delete();
-    }
-    for(let i=0;i<draft.length;i++){
-      const c=draft[i];
-      const name=(c.name||"").trim();
-      if(!name)continue;
-      const payload={icon:(c.icon||"📁").trim(),name,desc:(c.desc||"").trim(),order:i};
-      if(c.id&&!c.isDefault){
-        await db.collection("categories").doc(c.id).update(payload);
-      }else{
-        await db.collection("categories").add(payload);
-      }
-    }
-    $("cfgDlg").close();
-  }catch(e){
-    $("cStatus").className="status err";
-    $("cStatus").textContent="Erro ao salvar configurações: "+(e&&e.message?e.message:"verifique o Firestore.");
-  }
-  $("cSave").disabled=false;
-});
-
 function startData(){
   $("msg").textContent="Carregando tutoriais…";
   db.collection("categories").orderBy("order","asc").onSnapshot(s=>{
@@ -868,16 +720,213 @@ function startData(){
   },()=>{render()});
 }
 
-async function init(){
-  applySettings();
-  syncAdminButtons();
-  try{
-    const snap=await db.doc("settings/main").get();
-    if(snap.exists){S={...DEF,...snap.data()};applySettings();}
-  }catch(e){}
-  startData();
+async function authInit(){
+  try{const s=await db.doc("settings/site").get();if(s.exists){S={...DEF,...s.data()};applySettings()}}catch(e){}
+  try{const r=JSON.parse(sessionStorage.getItem("fama_s")||"null");if(r){const d=await db.collection("users").doc(r.u).get();if(d.exists&&d.data().hash===r.h){enter(r.u,d.data(),r.h);return}}}catch(e){}
+  await showGate();
 }
-init();
+async function showGate(){
+  $("gate").hidden=false;$("gForm").hidden=false;$("gErr").textContent="";$("gPass").value="";$("gLogo").textContent=S.logo;
+  let any=false;try{any=(await db.collection("users").limit(1).get()).size>0}catch(e){}
+  setupMode=!any;const w=await canWrite();
+  $("gNameW").hidden=$("gPass2W").hidden=!setupMode;
+  $("gTitle").textContent=setupMode?"Criar usuário master":S.name;
+  $("gGo").textContent=setupMode?"Criar e entrar":"Entrar";
+  $("gInfo").textContent=setupMode?(w?"Primeiro acesso: crie o usuário master, que gerencia tudo e cria os demais usuários.":"O site ainda não foi configurado. Peça ao administrador para fazer o primeiro acesso."):"Digite o usuário e a senha fornecidos pelo administrador.";
+  if(setupMode&&!w)$("gForm").hidden=true;
+}
+function applyRole(){["cfgBtn","addBtn","newCatBtn"].forEach(k=>$(k).hidden=!isMaster)}
+function enter(id,d,h){
+  me={id,name:d.name||id};isMaster=d.role==="master";
+  try{sessionStorage.setItem("fama_s",JSON.stringify({u:id,h}))}catch(e){}
+  $("gate").hidden=true;$("gPass").value="";
+  $("who").textContent="👤 "+me.name+(isMaster?" (master)":"");$("outBtn").hidden=false;
+  applyRole();startData();if(isMaster)startUsers();
+}
+$("outBtn").addEventListener("click",()=>{try{sessionStorage.removeItem("fama_s")}catch(e){}location.reload()});
+$("gPass").addEventListener("keydown",e=>{if(e.key==="Enter")$("gGo").click()});
+$("gPass2").addEventListener("keydown",e=>{if(e.key==="Enter")$("gGo").click()});
+$("gGo").addEventListener("click",async()=>{
+  const u=uid($("gUser").value),p=$("gPass").value,e=$("gErr");e.textContent="";
+  if(!u||!p){e.textContent="Informe usuário e senha.";return}
+  $("gGo").disabled=true;
+  try{
+    if(setupMode){
+      if(p.length<6){e.textContent="Use pelo menos 6 caracteres.";return}
+      if(p!==$("gPass2").value){e.textContent="As senhas não conferem.";return}
+      if((await db.collection("users").limit(1).get()).size>0){e.textContent="Já existe um usuário master. Recarregue a página.";return}
+      const salt=newSalt(),hash=await hashPw(p,salt),data={name:$("gName").value.trim()||u,role:"master",salt,hash,createdAt:Date.now()};
+      await db.collection("users").doc(u).set(data);enter(u,data,hash);return;
+    }
+    const d=await db.collection("users").doc(u).get(),x=d.exists?d.data():null;
+    if(!x||(await hashPw(p,x.salt))!==x.hash){e.textContent="Usuário ou senha incorretos.";return}
+    enter(u,x,x.hash);
+  }catch(err){e.textContent="Erro: "+((err&&err.message)||"tente novamente.")}
+  finally{$("gGo").disabled=false}
+});
+$("newCatBtn").addEventListener("click",()=>{$("ncName").value="";$("ncDesc").value="";$("ncIcon").value="📁";$("ncSt").textContent="";$("ncDlg").showModal()});
+$("ncCancel").addEventListener("click",()=>$("ncDlg").close());
+$("ncSave").addEventListener("click",async()=>{
+  const name=$("ncName").value.trim(),st=$("ncSt");st.className="status err";
+  if(!name){st.textContent="Informe o nome.";return}
+  if(catList().some(c=>c.name.toLowerCase()===name.toLowerCase())){st.textContent="Já existe uma categoria com esse nome.";return}
+  $("ncSave").disabled=true;st.className="status";st.textContent="Salvando…";
+  try{
+    const n=catList().length;
+    if(!cats.length){for(const c of DEFCATS)await db.collection("categories").doc("c"+c.order+Date.now()).set({name:c.name,desc:c.desc,icon:c.icon,order:c.order})}
+    await db.collection("categories").add({name,desc:$("ncDesc").value.trim(),icon:$("ncIcon").value.trim()||"📁",order:n});
+    $("ncDlg").close();
+  }catch(e){st.className="status err";st.textContent="Não foi possível salvar"+((e&&e.message)?": "+e.message:".")}
+  $("ncSave").disabled=false;
+});
+function startUsers(){db.collection("users").orderBy("createdAt","asc").onSnapshot(s=>{users=s.docs.map(d=>({id:d.id,...d.data()}));drawUsers()},()=>{})}
+function drawUsers(){
+  const b=$("userList");b.textContent="";
+  users.forEach(u=>{
+    const r=document.createElement("div");r.className="urow";
+    const t=document.createElement("span");t.textContent=(u.name||u.id)+" ("+u.id+") • "+(u.role==="master"?"Master":"Usuário");r.appendChild(t);
+    if(u.role!=="master"){
+      const w=document.createElement("span");w.className="rowr";
+      const a=document.createElement("button");a.type="button";a.className="btn ghost small";a.textContent="Nova senha";
+      a.addEventListener("click",async()=>{const p=await ask("Nova senha para "+u.id+" (mínimo 6 caracteres):",true);if(!p)return;if(p.length<6){$("usSt").textContent="A senha precisa ter 6 ou mais caracteres.";return}try{const salt=newSalt();await db.collection("users").doc(u.id).update({salt,hash:await hashPw(p,salt)});$("usSt").textContent="Senha de "+u.id+" alterada."}catch(e){$("usSt").textContent="Não foi possível alterar a senha."}});
+      const d=document.createElement("button");d.type="button";d.className="btn danger small";d.textContent="Excluir";
+      d.addEventListener("click",async()=>{if(!(await ask("Excluir o usuário "+u.id+"?")))return;try{await db.collection("users").doc(u.id).delete()}catch(e){$("usSt").textContent="Não foi possível excluir."}});
+      w.append(a,d);r.appendChild(w);
+    }
+    b.appendChild(r);
+  });
+}
+$("usAdd").addEventListener("click",async()=>{
+  const id=uid($("usU").value),p=$("usP").value,st=$("usSt");
+  if(!id){st.textContent="Informe um usuário (letras, números, ponto, hífen).";return}
+  if(p.length<6){st.textContent="A senha precisa ter 6 ou mais caracteres.";return}
+  if(users.some(x=>x.id===id)){st.textContent="Esse usuário já existe.";return}
+  $("usAdd").disabled=true;
+  try{const salt=newSalt();await db.collection("users").doc(id).set({name:$("usN").value.trim()||id,role:"user",salt,hash:await hashPw(p,salt),createdAt:Date.now()});st.textContent="Usuário "+id+" criado. Passe a senha para a pessoa.";$("usU").value="";$("usN").value="";$("usP").value=""}
+  catch(e){st.textContent="Não foi possível criar"+((e&&e.message)?": "+e.message:".")}
+  $("usAdd").disabled=false;
+});
+
+function tab(n){["A","B","C","D"].forEach(k=>{$("pane"+k).hidden=k!==n;$("tab"+k).classList.toggle("on",k===n)})}
+$("tabA").onclick=()=>tab("A");$("tabB").onclick=()=>tab("B");$("tabC").onclick=()=>tab("C");$("tabD").onclick=()=>tab("D");
+function fillForm(s){
+  $("sNavy").value=s.navy;$("sAccent").value=s.accent;$("sFont").value=s.font;$("sTheme").value=s.theme;
+  $("sSize").value=s.size;$("sSizeV").textContent=s.size;$("sRadius").value=s.radius;$("sRadiusV").textContent=s.radius;
+  $("sLogo").value=s.logo;$("sName").value=s.name;$("sSub").value=s.sub;$("sH1").value=s.h1;$("sP").value=s.p;$("sFoot").value=s.footer;
+}
+function readForm(){return{navy:$("sNavy").value,accent:$("sAccent").value,font:$("sFont").value,theme:$("sTheme").value,size:+$("sSize").value,radius:+$("sRadius").value,logo:$("sLogo").value.trim()||"▣",name:$("sName").value.trim(),sub:$("sSub").value.trim(),h1:$("sH1").value.trim(),p:$("sP").value.trim(),footer:$("sFoot").value.trim()}}
+["sNavy","sAccent","sFont","sTheme","sSize","sRadius","sLogo","sName","sSub","sH1","sP","sFoot"].forEach(id=>$(id).addEventListener("input",()=>{
+  $("sSizeV").textContent=$("sSize").value;$("sRadiusV").textContent=$("sRadius").value;S={...S,...readForm()};applySettings();
+}));
+
+function drawCats(){
+  const box=$("catEdit");box.textContent="";
+  draft.forEach((c,i)=>{
+    const r=document.createElement("div");r.className="catrow";
+    const mk=(v,ph,k,cls)=>{
+      const x=document.createElement("input");x.type="text";x.value=v||"";x.placeholder=ph;
+      if(cls)x.className=cls;
+      x.addEventListener("input",()=>{draft[i][k]=x.value});
+      return x;
+    };
+    const ico=mk(c.icon,"📁","icon");ico.maxLength=4;
+    const nm=mk(c.name,"Nome","name");nm.maxLength=60;
+    const ds=mk(c.desc,"Descrição","desc","cd");ds.maxLength=100;
+    const del=document.createElement("button");del.type="button";del.className="btn danger small";del.textContent="✕";
+    del.addEventListener("click",()=>{
+      const item=draft[i];
+      if(item&&item.id&&!item.isDefault)removed.push(item.id);
+      draft.splice(i,1);
+      drawCats();
+    });
+    r.append(ico,nm,ds,del);
+    box.appendChild(r);
+  });
+}
+
+$("catAdd").addEventListener("click",()=>{
+  draft.push({icon:"📁",name:"",desc:"",order:draft.length});
+  drawCats();
+});
+
+$("cfgBtn").addEventListener("click",()=>{
+  $("cStatus").textContent="";$("cStatus").className="status";
+  draft=catList().map((c,idx)=>({...c,order:idx}));
+  removed=[];
+  fillForm(S);
+  drawCats();
+  tab("A");
+  $("cfgDlg").showModal();
+});
+
+$("cReset").addEventListener("click",async()=>{
+  if(!(await ask("Restaurar aparência e textos padrão?")))return;
+  S={...DEF};
+  fillForm(S);
+  applySettings();
+});
+
+$("cCancel").addEventListener("click",()=>{
+  try{
+    db.doc("settings/site").get().then(s=>{
+      if(s.exists){S={...DEF,...s.data()};applySettings();}
+    });
+  }catch(e){}
+  $("cfgDlg").close();
+});
+
+$("cSave").addEventListener("click",async()=>{
+  const st=$("cStatus");st.className="status";
+  const nextS={...S,...readForm()};
+  const validDraft=draft.map((c,idx)=>({
+    id:c.id,
+    icon:(c.icon||"").trim()||"📁",
+    name:(c.name||"").trim(),
+    desc:(c.desc||"").trim(),
+    order:idx,
+    origName:c.origName!==undefined?c.origName:(c.id?((cats.find(x=>x.id===c.id)||{}).name||c.name):c.name)
+  })).filter(c=>c.name);
+
+  $("cSave").disabled=true;st.textContent="Salvando configurações…";
+  try{
+    await db.doc("settings/site").set(nextS);
+    S={...nextS};applySettings();
+
+    const hadDefaultOnly=!cats.length;
+    if(hadDefaultOnly){
+      for(const dc of DEFCATS){
+        await db.collection("categories").doc("c"+dc.order+Date.now()).set({name:dc.name,desc:dc.desc,icon:dc.icon,order:dc.order});
+      }
+    }
+    for(const rid of removed){
+      await db.collection("categories").doc(rid).delete();
+    }
+    for(const c of validDraft){
+      if(c.origName&&c.origName!==c.name){
+        const affected=items.filter(t=>t.category===c.origName);
+        for(const t of affected){
+          await db.collection("tutorials").doc(t.id).update({category:c.name});
+        }
+      }
+      if(c.id&&!c.isDefault){
+        await db.collection("categories").doc(c.id).update({icon:c.icon,name:c.name,desc:c.desc,order:c.order});
+      }else{
+        await db.collection("categories").add({icon:c.icon,name:c.name,desc:c.desc,order:c.order});
+      }
+    }
+    st.textContent="Configurações salvas.";
+    setTimeout(()=>$("cfgDlg").close(),250);
+  }catch(e){
+    st.className="status err";
+    st.textContent="Erro ao salvar"+((e&&e.message)?": "+e.message:".");
+  }
+  $("cSave").disabled=false;
+});
+
+applySettings();
+route();
+renderCats();
+authInit();
 </script>
 </body>
 </html>
