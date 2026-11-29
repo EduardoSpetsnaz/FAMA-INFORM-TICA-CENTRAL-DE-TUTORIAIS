@@ -669,7 +669,7 @@ $("uSend").addEventListener("click",async()=>{
   $("uSend").disabled=false;
 });
 
-const norm=s=>String(s||"").normalize("NFD").replace(/[̀-ͯ]/g,"").toLowerCase();
+const norm=s=>String(s||"").normalize("NFD").replace(/[\u0300-\u036f]/g,"").toLowerCase();
 const match=(t,q)=>{const h=norm(t.title+" "+(t.description||"")+" "+t.category);return norm(q).split(/\s+/).filter(Boolean).every(w=>h.includes(w))};
 let sugIdx=-1,sugList=[];
 function drawSug(){
