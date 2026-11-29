@@ -337,7 +337,7 @@ dialog::backdrop{background:#000b;backdrop-filter:blur(2px)}
     <div class="grid2">
       <div><label for="usU">Usuário (sem espaços)</label><input type="text" id="usU" maxlength="30" autocomplete="off"></div>
       <div><label for="usN">Nome</label><input type="text" id="usN" maxlength="60"></div>
-      <div><label for="usP">Senha (mínimo 6)</label><input type="text" id="usP" maxlength="60" autocomplete="off"></div>
+      <div><label for="usP">Senha (qualquer quantidade de dígitos)</label><input type="text" id="usP" maxlength="60" autocomplete="off"></div>
     </div>
     <div class="actions" style="justify-content:flex-start"><button class="btn small" id="usAdd" type="button">Criar usuário</button></div>
     <div class="status" id="usSt"></div>
@@ -943,7 +943,6 @@ $("gGo").addEventListener("click",async()=>{
   $("gGo").disabled=true;
   try{
     if(setupMode){
-      if(p.length<6){e.textContent="Use pelo menos 6 caracteres.";return}
       if(p!==$("gPass2").value){e.textContent="As senhas não conferem.";return}
       if((await db.collection("users").limit(1).get()).size>0){e.textContent="Já existe um usuário master. Recarregue a página.";return}
       const salt=newSalt(),hash=await hashPw(p,salt),data={name:$("gName").value.trim()||u,role:"master",salt,hash,createdAt:Date.now()};
@@ -1023,7 +1022,7 @@ function drawUsers(){
     if(u.role!=="master"){
       const w=document.createElement("span");w.className="rowr";
       const a=document.createElement("button");a.type="button";a.className="btn ghost small";a.textContent="Nova senha";
-      a.addEventListener("click",async()=>{const p=await ask("Nova senha para "+u.id+" (mínimo 6 caracteres):",true);if(!p)return;if(p.length<6){$("usSt").textContent="A senha precisa ter 6 ou mais caracteres.";return}try{const salt=newSalt();await db.collection("users").doc(u.id).update({salt,hash:await hashPw(p,salt)});$("usSt").textContent="Senha de "+u.id+" alterada."}catch(e){$("usSt").textContent="Não foi possível alterar a senha."}});
+      a.addEventListener("click",async()=>{const p=await ask("Nova senha para "+u.id+" (qualquer quantidade de dígitos):",true);if(p===null)return;if(!p){$("usSt").textContent="Informe uma senha.";return}try{const salt=newSalt();await db.collection("users").doc(u.id).update({salt,hash:await hashPw(p,salt)});$("usSt").textContent="Senha de "+u.id+" alterada."}catch(e){$("usSt").textContent="Não foi possível alterar a senha."}});
       const d=document.createElement("button");d.type="button";d.className="btn danger small";d.textContent="Excluir";
       d.addEventListener("click",async()=>{if(!(await ask("Excluir o usuário "+u.id+"?")))return;try{await db.collection("users").doc(u.id).delete()}catch(e){$("usSt").textContent="Não foi possível excluir."}});
       w.append(a,d);r.appendChild(w);
@@ -1034,7 +1033,7 @@ function drawUsers(){
 $("usAdd").addEventListener("click",async()=>{
   const id=uid($("usU").value),p=$("usP").value,st=$("usSt");
   if(!id){st.textContent="Informe um usuário (letras, números, ponto, hífen).";return}
-  if(p.length<6){st.textContent="A senha precisa ter 6 ou mais caracteres.";return}
+  if(!p){st.textContent="Informe uma senha.";return}
   if(users.some(x=>x.id===id)){st.textContent="Esse usuário já existe.";return}
   $("usAdd").disabled=true;
   try{const salt=newSalt();await db.collection("users").doc(id).set({name:$("usN").value.trim()||id,role:"user",salt,hash:await hashPw(p,salt),createdAt:Date.now()});st.textContent="Usuário "+id+" criado. Passe a senha para a pessoa.";$("usU").value="";$("usN").value="";$("usP").value=""}
